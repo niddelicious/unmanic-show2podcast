@@ -1,0 +1,16 @@
+{
+    "author": "niddelicious",
+    "compatibility": [2],
+    "description": "Turn TV talk-show episodes (The Daily Show, Last Week Tonight) into podcast episodes for Audiobookshelf: audio only, with the episode's title, description, air date, cover and segment chapters, and the show's cover and description. The video is only read, never changed.",
+    "icon": "",
+    "id": "talkshow_podcast",
+    "name": "Talk Show Podcast (for Audiobookshelf)",
+    "platform": ["all"],
+    "priorities": {
+        "on_library_management_file_test": 10,
+        "on_worker_process": 10,
+        "on_postprocessor_file_movement": 90
+    },
+    "tags": "audio,podcast,audiobookshelf,chapters,ffmpeg,library file test",
+    "version": "0.1.0"
+}
