@@ -5,13 +5,18 @@ import os
 import sys
 from typing import Any, Dict, Optional
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "source", "talkshow_podcast"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "source", "show2podcast"))
 
 from plugin import DEFAULTS, Config  # noqa: E402
 
 
+TEST_SHOWS = "The Daily Show\nLast Week Tonight with John Oliver"
+
+
 def config(**overrides: Any) -> Config:
+    """DEFAULTS, but with the two talk shows listed and Sonarr off (tests never reach a real one)."""
     raw: Dict[str, Any] = dict(DEFAULTS)
+    raw.update(shows=TEST_SHOWS, sonarr_url="")
     raw.update(overrides)
     return Config.from_mapping(raw)
 

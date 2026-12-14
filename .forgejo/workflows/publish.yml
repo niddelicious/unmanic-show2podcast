@@ -1,7 +1,7 @@
 # Builds the Unmanic plugin repository from source/ and publishes it to the `repo`
 # branch as a new commit on top of what is there (never a force-push).
 # Add this URL in Unmanic -> Plugins -> Add new -> Add repository:
-#   https://git.nidde.nu/Python/unmanic-podcast/raw/branch/repo/repo.json
+#   https://git.nidde.nu/Python/unmanic-show2podcast/raw/branch/repo/repo.json
 name: Publish Unmanic repository
 
 on:

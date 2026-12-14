@@ -52,16 +52,16 @@ class ParsePathTest(unittest.TestCase):
 class ShowListTest(unittest.TestCase):
     def test_year_and_case_are_ignored(self) -> None:
         cfg = config()
-        self.assertTrue(cfg.wants("The Daily Show (1996)"))
-        self.assertTrue(cfg.wants("last week tonight with john oliver"))
+        self.assertTrue(cfg.listed("The Daily Show (1996)"))
+        self.assertTrue(cfg.listed("last week tonight with john oliver"))
 
     def test_other_shows_are_not_wanted(self) -> None:
         cfg = config()
-        self.assertFalse(cfg.wants("The Daily Show with Trevor Noah Extras"))
-        self.assertFalse(cfg.wants("Taskmaster"))
+        self.assertFalse(cfg.listed("The Daily Show with Trevor Noah Extras"))
+        self.assertFalse(cfg.listed("Taskmaster"))
 
-    def test_empty_list_wants_nothing(self) -> None:
-        self.assertFalse(config(shows="  \n ").wants("The Daily Show"))
+    def test_empty_list_lists_nothing(self) -> None:
+        self.assertFalse(config(shows="  \n ").listed("The Daily Show"))
 
     def test_descriptions(self) -> None:
         cfg = config(show_descriptions="Taskmaster = Five comedians.\nbroken line without equals")

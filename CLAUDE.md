@@ -2,19 +2,19 @@
 
 An Unmanic plugin repository (several plugins), laid out like Unmanic's `unmanic-plugins` template.
 Plugins run inside the stock `josh5/unmanic` container (stacks/converters); this repo builds no image.
-Unmanic reads `https://git.nidde.nu/Python/unmanic-podcast/raw/branch/repo/repo.json`.
+Unmanic reads `https://git.nidde.nu/Python/unmanic-show2podcast/raw/branch/repo/repo.json`.
 
 - `config.json`: repository id/name/icon.
 - `source/<plugin_id>/`: one plugin each (`plugin.py`, `info.json`, `.gitignore`, optional `description.md`,
   `changelog.md`, `icon.png`). `info.json` `id` must equal the directory name.
 - `scripts/build_repo.py`: stdlib-only validator and builder. `--check` validates; `--out DIR` builds `repo.json`,
   `repo.json.md5` and `<id>/<id>-<version>.zip` into DIR (a checkout of `repo`, or empty).
-- Checks: `python3 scripts/build_repo.py --check`, `python3 -m unittest discover -s tests`, `(cd source/<id> && mypy --strict .)`, `mypy --strict scripts`, `MYPYPATH=source/talkshow_podcast:source mypy --strict tests`.
+- Checks: `python3 scripts/build_repo.py --check`, `python3 -m unittest discover -s tests`, `(cd source/<id> && mypy --strict .)`, `mypy --strict scripts`, `MYPYPATH=source/show2podcast:source mypy --strict tests`.
 
 ## Adding a new plugin
 
 1. Branch `feat/<plugin_id>` from `main`.
-2. Create `source/<plugin_id>/` with `plugin.py`, `info.json` (copy `source/talkshow_podcast/info.json`; set `id`,
+2. Create `source/<plugin_id>/` with `plugin.py`, `info.json` (copy `source/show2podcast/info.json`; set `id`,
    `name`, `description`, `tags`, `priorities`, `version` `0.1.0`), `.gitignore` and `description.md`.
 3. Standard library only: `requirements.txt`, `site-packages` and `settings.json` are rejected by the build.
 4. Run the checks above, add the plugin to the README table, open a PR into `main`.
@@ -34,7 +34,7 @@ Only `main` (no `production`): this repo publishes a plugin repository, it doesn
 - `repo` is generated output: never commit to it, merge it or delete it.
 - Never commit directly to `main`, never force-push, no secrets in commits.
 
-## Talk Show Podcast rules
+## Show2Podcast rules
 
 - Never modify, move or re-encode the source video: library files are hardlinked to seeding torrents. The plugin only
   reads it and writes audio into the podcast library.

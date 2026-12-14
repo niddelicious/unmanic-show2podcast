@@ -39,7 +39,7 @@ from typing import Any, Dict, List, Tuple
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SOURCE = os.path.join(ROOT, "source")
-DEFAULT_BASE_URL = "https://git.nidde.nu/Python/unmanic-podcast/raw/branch/repo/"
+DEFAULT_BASE_URL = "https://git.nidde.nu/Python/unmanic-show2podcast/raw/branch/repo/"
 
 REQUIRED_INFO = ("id", "name", "author", "version", "tags", "description", "compatibility", "priorities")
 REQUIRED_CONFIG = ("id", "name")

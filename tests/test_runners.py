@@ -26,7 +26,7 @@ class LibraryCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, "Podcasts")
         self.profile = os.path.join(self.tmp.name, "profile")
-        os.environ["TALKSHOW_PODCAST_PROFILE"] = self.profile
+        os.environ["SHOW2PODCAST_PROFILE"] = self.profile
         self.show = os.path.join(self.tmp.name, "tv", DS)
         write(os.path.join(self.show, "tvshow.nfo"), TVSHOW_NFO)
         self.season = os.path.join(self.show, "Season 31")
@@ -41,7 +41,7 @@ class LibraryCase(unittest.TestCase):
 
     def tearDown(self) -> None:
         plugin.load_config = self._load_config
-        os.environ.pop("TALKSHOW_PODCAST_PROFILE", None)
+        os.environ.pop("SHOW2PODCAST_PROFILE", None)
         self.tmp.cleanup()
 
 
@@ -271,7 +271,7 @@ class EndToEndTest(LibraryCase):
         exported = plugin.load_exported()
         self.assertEqual(list(exported), ["the daily show|2026-12-09"])
         self.assertEqual(exported["the daily show|2026-12-09"]["chapter_source"], "ad breaks")
-        self.assertFalse(os.path.exists(os.path.join(cache, "talkshow_podcast")))
+        self.assertFalse(os.path.exists(os.path.join(cache, "show2podcast")))
 
         # A second run does nothing.
         data2: Dict[str, Any] = {"file_in": self.video, "original_file_path": self.video,

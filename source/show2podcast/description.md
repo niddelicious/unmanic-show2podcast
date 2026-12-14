@@ -1,4 +1,4 @@
-Turns episodes of chosen TV shows (default: The Daily Show, Last Week Tonight with John Oliver) into podcast
+Turns the episodes of chosen TV shows (Sonarr tag `podcast`, a `.podcast` file in the show folder, or the show list) into podcast
 episodes for Audiobookshelf.
 
 - **Never touches the video.** It is only read; a new audio file is written into the podcast library.

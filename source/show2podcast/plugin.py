@@ -1,35 +1,39 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Talk Show Podcast - Unmanic plugin
+Show2Podcast - Unmanic plugin
 
-Turns episodes of chosen TV shows (by default The Daily Show and Last Week Tonight)
-into podcast episodes for Audiobookshelf (ABS), next to the video, which is never
-touched: the plugin only READS the video (files are often hardlinked to seeding
-torrents) and writes a new audio file into the podcast library.
+Turns the episodes of chosen TV shows into podcast episodes for Audiobookshelf (ABS),
+one podcast per show. The video is never touched: the plugin only READS it (library
+files are often hardlinked to seeding torrents) and writes a new audio file into the
+podcast library.
 
-For every episode of a configured show that has no podcast episode yet:
+A show is podcasted when any of these says so (the rest of the library is left alone):
+  * Sonarr: the series has the tag "podcast" (Sonarr URL + API key in the settings)
+  * a marker file ".podcast" in the show's folder (for libraries without Sonarr)
+  * the show list in the settings
+
+For every episode of such a show that has no podcast episode yet:
   * file test : queue it (answers only "yes" or nothing, never "no", so other
-                plugins in the flow still get their say)
-  * worker    : find the episode's metadata (.nfo next to the video, matched by air
-                date or SxxEyy, because the .nfo beside a file can describe another
-                episode), detect segment chapters, and write
-                <podcast root>/<Show>/<date> - <title>.m4a with title, description,
-                air date, season/episode, an embedded episode cover and chapters.
-                The podcast folder also gets cover.jpg and an ABS metadata.json with
-                the show's description.
-  * post-proc : the task changed nothing in the video, so Unmanic is told not to copy
+                plugins in the flow, like Bitrate Shrink, still get their say)
+  * worker    : find the episode's metadata (Sonarr by air date or SxxEyy, else the
+                .nfo that matches, which need not be the one beside the file), detect
+                segment chapters, and write <podcast root>/<Show>/<date> - <title>.m4a
+                with title, description, air date, season/episode, an embedded episode
+                cover and chapters. The podcast folder also gets cover.jpg and an ABS
+                metadata.json with the show's description (both only if missing).
+  * post-proc : if the task changed nothing in the video, Unmanic is told not to copy
                 it back over the original (that would break a hardlink).
 
 Chapters, in order of preference (setting "chapter_mode", default auto):
-  * chapters already in the video file
-  * subtitle cues (.srt next to the video): "our main story tonight" etc. (Last Week
-    Tonight has no ad breaks to find)
+  * chapters already in the video file (YouTube downloads often have them)
+  * subtitle cues: "And now this", "our main story tonight" etc. (Last Week Tonight)
   * ad breaks: black frames that coincide with silence (The Daily Show)
 
 Also runs standalone, as a dry run that writes nothing:
   python3 plugin.py "/library/tv/The Daily Show (1996)/Season 31"
   python3 plugin.py --chapters "/library/tv/The Daily Show (1996)/Season 31/<file>.mkv"
+  (--sonarr-url / --sonarr-key / --show to say which shows are podcasted)
 """
 from __future__ import annotations
 
@@ -42,12 +46,15 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from typing import Any, Dict, Iterable, List, Literal, Mapping, Optional, Sequence, Tuple
 
-logger = logging.getLogger("Unmanic.Plugin.talkshow_podcast")
+logger = logging.getLogger("Unmanic.Plugin.show2podcast")
 
 JsonDict = Dict[str, Any]
 RunnerData = Dict[str, Any]  # the dict Unmanic passes to (and expects back from) each runner
@@ -60,6 +67,7 @@ SEASON_DIR = re.compile(r"^(season[\s._-]*\d+|s\d{1,3}|specials?)$", re.IGNORECA
 YEAR_SUFFIX = re.compile(r"\s*\(\d{4}\)\s*$")
 SE_RE = re.compile(r"\bS(\d{1,3})E(\d{1,4})\b", re.IGNORECASE)
 ISO_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+COMPACT_DATE_RE = re.compile(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)")  # 20261201, as YouTube downloaders write
 MONTHS: Tuple[str, ...] = ("january", "february", "march", "april", "may", "june", "july", "august",
                            "september", "october", "november", "december")
 LONG_DATE_RE = re.compile(r"\b(" + "|".join(MONTHS) + r")\s+(\d{1,2}),?\s+(\d{4})\b", re.IGNORECASE)
@@ -76,8 +84,12 @@ DEFAULT_DESCRIPTIONS = (
     "and current events, built around one long main story.")
 
 DEFAULTS: Dict[str, Any] = {
-    "shows": "The Daily Show\nLast Week Tonight with John Oliver",
     "podcast_root": "/mnt/print/Podcasts",
+    "sonarr_url": "http://sonarr:8989",
+    "sonarr_api_key": "",
+    "sonarr_tag": "podcast",
+    "marker_file": ".podcast",
+    "shows": "",
     "audio_format": "m4a",
     "audio_bitrate_kbps": 96,
     "chapter_mode": "auto",
@@ -141,6 +153,10 @@ def parse_iso_date(value: Any) -> Optional[str]:
 class Config:
     shows: Tuple[str, ...]
     podcast_root: str
+    sonarr_url: str
+    sonarr_api_key: str
+    sonarr_tag: str
+    marker_file: str
     audio_format: AudioFormat
     audio_bitrate_kbps: int
     chapter_mode: ChapterMode
@@ -154,7 +170,8 @@ class Config:
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "Config":
-        may_be_blank = ("aired_since", "podcast_author", "show_descriptions")
+        may_be_blank = ("aired_since", "podcast_author", "show_descriptions", "shows", "sonarr_api_key",
+                        "sonarr_url", "sonarr_tag", "marker_file")
 
         def get(key: str) -> Any:
             value = raw.get(key)
@@ -167,6 +184,10 @@ class Config:
         return cls(
             shows=parse_show_list(get("shows")),
             podcast_root=str(get("podcast_root")).rstrip("/") or str(DEFAULTS["podcast_root"]),
+            sonarr_url=str(get("sonarr_url") or "").strip().rstrip("/"),
+            sonarr_api_key=str(get("sonarr_api_key") or "").strip(),
+            sonarr_tag=str(get("sonarr_tag") or "").strip().casefold(),
+            marker_file=os.path.basename(str(get("marker_file") or "").strip()),
             audio_format="mp3" if fmt == "mp3" else "m4a",
             audio_bitrate_kbps=max(32, min(320, int(_num(get("audio_bitrate_kbps"), 96)))),
             chapter_mode=mode if mode in ("auto", "embedded", "subtitles", "breaks", "off") else "auto",  # type: ignore[arg-type]
@@ -179,8 +200,12 @@ class Config:
             metadata_wait_hours=max(0.0, _num(get("metadata_wait_hours"), 36)),
         )
 
-    def wants(self, show: str) -> bool:
+    def listed(self, show: str) -> bool:
         return normalise_show(show) in self.shows
+
+    @property
+    def use_sonarr(self) -> bool:
+        return bool(self.sonarr_url and self.sonarr_api_key and self.sonarr_tag)
 
     def description_for(self, show: str) -> Optional[str]:
         return self.descriptions.get(normalise_show(show))
@@ -198,9 +223,13 @@ try:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             self.form_settings: Dict[str, Dict[str, Any]] = {
-                "shows": {"label": "Shows to turn into podcasts, one per line (the show folder name, year optional)",
-                          "input_type": "textarea"},
                 "podcast_root": {"label": "Podcast library folder inside Unmanic (one sub-folder per show is made)"},
+                "sonarr_url": {"label": "Sonarr URL, as Unmanic reaches it (empty = don't ask Sonarr)"},
+                "sonarr_api_key": {"label": "Sonarr API key (Sonarr: Settings -> General -> Security)"},
+                "sonarr_tag": {"label": "Sonarr tag that marks a series for podcasting"},
+                "marker_file": {"label": "...or a file with this name in the show's folder marks it (empty = off)"},
+                "shows": {"label": "...or list shows here, one per line (the show folder name, year optional)",
+                          "input_type": "textarea"},
                 "audio_format": {
                     "label": "Audio format",
                     "input_type": "select",
@@ -241,7 +270,7 @@ def load_config(library_id: Optional[int] = None) -> Config:
 
 
 def profile_dir() -> str:
-    base: Optional[str] = os.environ.get("TALKSHOW_PODCAST_PROFILE") or None
+    base: Optional[str] = os.environ.get("SHOW2PODCAST_PROFILE") or None
     if not base and HAVE_UNMANIC:
         try:
             base = Settings().get_profile_directory()
@@ -303,7 +332,9 @@ def parse_episode_path(video_path: str) -> EpisodeRef:
     stem = os.path.splitext(os.path.basename(video_path))[0]
     se = SE_RE.search(stem)
     iso = ISO_DATE_RE.search(stem)
-    aired = parse_iso_date(iso.group(0)) if iso else long_date(stem)
+    compact = COMPACT_DATE_RE.search(stem)
+    aired = (parse_iso_date(iso.group(0)) if iso else long_date(stem)
+             or (parse_iso_date(f"{compact.group(1)}-{compact.group(2)}-{compact.group(3)}") if compact else None))
 
     clean = RELEASE_TAGS.sub("", stem).strip()
     parts = [p.strip() for p in clean.split(" - ")]
@@ -320,6 +351,150 @@ def parse_episode_path(video_path: str) -> EpisodeRef:
     return EpisodeRef(show=show, show_dir=show_dir,
                       season=int(se.group(1)) if se else None, episode=int(se.group(2)) if se else None,
                       aired=aired, title=title)
+
+
+# --------------------------------------------------------------------------
+# Sonarr: which series are tagged for podcasting, and their show/episode metadata
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SonarrSeries:
+    id: int
+    title: str
+    folder: str           # last part of the series path, e.g. "The Daily Show (1996)"
+    tags: frozenset[str]  # tag labels, casefolded
+    overview: str
+    network: str
+    genres: Tuple[str, ...]
+    poster: Optional[str]  # URL
+
+
+@dataclass(frozen=True)
+class SonarrEpisode:
+    season: int
+    episode: int
+    title: str
+    aired: Optional[str]
+    overview: str
+    image: Optional[str]  # URL of the episode still
+
+
+class SonarrError(Exception):
+    pass
+
+
+SONARR_TTL = 600.0       # seconds a good answer is reused (the file test asks once per file)
+SONARR_RETRY = 120.0     # seconds before asking again after a failure
+_SONARR_CACHE: Dict[str, Tuple[float, Any]] = {}
+
+
+def _sonarr_get(cfg: Config, path: str, query: Optional[Mapping[str, str]] = None) -> Any:
+    url = cfg.sonarr_url + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    now = time.time()
+    cached = _SONARR_CACHE.get(url)
+    if cached and now < cached[0]:
+        if isinstance(cached[1], SonarrError):
+            raise cached[1]
+        return cached[1]
+    req = urllib.request.Request(url, headers={"X-Api-Key": cfg.sonarr_api_key, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as res:
+            data = json.loads(res.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        err = SonarrError(f"Sonarr {path}: {e}")
+        _SONARR_CACHE[url] = (now + SONARR_RETRY, err)
+        logger.warning("%s", err)
+        raise err from e
+    _SONARR_CACHE[url] = (now + SONARR_TTL, data)
+    return data
+
+
+def _poster_url(cfg: Config, images: Any) -> Optional[str]:
+    for image in images if isinstance(images, list) else []:
+        if isinstance(image, dict) and image.get("coverType") == "poster":
+            local = str(image.get("url") or "")
+            if local.startswith("/"):
+                return cfg.sonarr_url + local  # Sonarr's own copy (needs the API key)
+            remote = str(image.get("remoteUrl") or "")
+            if remote.startswith("http"):
+                return remote
+    return None
+
+
+def sonarr_series(cfg: Config) -> List[SonarrSeries]:
+    """Every series in Sonarr. Raises SonarrError when Sonarr can't be asked."""
+    tags_raw = _sonarr_get(cfg, "/api/v3/tag")
+    labels = {int(t["id"]): str(t.get("label") or "").casefold() for t in tags_raw
+              if isinstance(t, dict) and "id" in t} if isinstance(tags_raw, list) else {}
+    out: List[SonarrSeries] = []
+    for raw in _sonarr_get(cfg, "/api/v3/series") or []:
+        if not isinstance(raw, dict) or "id" not in raw:
+            continue
+        path = str(raw.get("path") or "").replace("\\", "/").rstrip("/")
+        out.append(SonarrSeries(
+            id=int(raw["id"]), title=str(raw.get("title") or ""), folder=path.rsplit("/", 1)[-1],
+            tags=frozenset(labels.get(int(t), "") for t in raw.get("tags") or [] if str(t).isdigit()),
+            overview=str(raw.get("overview") or "").strip(), network=str(raw.get("network") or "").strip(),
+            genres=tuple(str(g) for g in raw.get("genres") or [] if g), poster=_poster_url(cfg, raw.get("images"))))
+    return out
+
+
+def find_series(show_dir: str, series: Sequence[SonarrSeries]) -> Optional[SonarrSeries]:
+    """The Sonarr series whose folder is this show folder (same name; year optional)."""
+    folder = os.path.basename(os.path.normpath(show_dir))
+    exact = [s for s in series if s.folder.casefold() == folder.casefold()]
+    if exact:
+        return exact[0]
+    loose = [s for s in series if normalise_show(s.folder) == normalise_show(folder)]
+    return loose[0] if len(loose) == 1 else None
+
+
+def sonarr_episodes(cfg: Config, series_id: int) -> List[SonarrEpisode]:
+    out: List[SonarrEpisode] = []
+    for raw in _sonarr_get(cfg, "/api/v3/episode", {"seriesId": str(series_id), "includeImages": "true"}) or []:
+        if not isinstance(raw, dict):
+            continue
+        image = next((str(i.get("remoteUrl")) for i in raw.get("images") or []
+                      if isinstance(i, dict) and i.get("coverType") == "screenshot"
+                      and str(i.get("remoteUrl") or "").startswith("http")), None)
+        out.append(SonarrEpisode(season=int(_num(raw.get("seasonNumber"))), episode=int(_num(raw.get("episodeNumber"))),
+                                 title=str(raw.get("title") or "").strip(), aired=parse_iso_date(raw.get("airDate")),
+                                 overview=str(raw.get("overview") or "").strip(), image=image))
+    return out
+
+
+def match_sonarr_episode(ref: "EpisodeRef", episodes: Sequence[SonarrEpisode]) -> Optional[SonarrEpisode]:
+    """By SxxEyy when the file name has it, else by air date (one episode that day)."""
+    if ref.number:
+        return next((e for e in episodes if (e.season, e.episode) == (ref.season, ref.episode)), None)
+    if ref.aired:
+        same_day = [e for e in episodes if e.aired == ref.aired and e.season > 0]
+        return same_day[0] if len(same_day) == 1 else None
+    return None
+
+
+@dataclass(frozen=True)
+class Selection:
+    selected: bool
+    reason: str
+    series: Optional[SonarrSeries] = None
+
+
+def selection(show_dir: str, show: str, cfg: Config) -> Selection:
+    """Is this show podcasted? Sonarr tag, marker file or the settings list; any one is enough.
+    Sonarr being down doesn't unselect a show the other two select."""
+    series: Optional[SonarrSeries] = None
+    if cfg.use_sonarr:
+        try:
+            series = find_series(show_dir, sonarr_series(cfg))
+        except SonarrError:
+            series = None
+        if series and cfg.sonarr_tag in series.tags:
+            return Selection(True, f"Sonarr tag '{cfg.sonarr_tag}'", series)
+    if cfg.marker_file and os.path.isfile(os.path.join(show_dir, cfg.marker_file)):
+        return Selection(True, f"marker file {cfg.marker_file}", series)
+    if cfg.listed(show):
+        return Selection(True, "listed in the settings", series)
+    return Selection(False, "not marked for podcasting", series)
 
 
 # --------------------------------------------------------------------------
@@ -436,7 +611,10 @@ def season_posters(show_dir: str) -> List[str]:
     return [os.path.join(show_dir, n) for _, n in sorted(found, reverse=True)]
 
 
-def read_show_meta(ref: EpisodeRef, cfg: Config) -> ShowMeta:
+def read_show_meta(ref: EpisodeRef, cfg: Config, series: Optional[SonarrSeries] = None) -> ShowMeta:
+    """Show title, description, genres and author: Sonarr first, then tvshow.nfo, then the
+    settings. Cover: folder.jpg/poster.jpg in the show folder, else Sonarr's poster, else the
+    newest season poster."""
     title, plot, studio = ref.show, "", ""
     genres: List[str] = []
     try:
@@ -447,8 +625,13 @@ def read_show_meta(ref: EpisodeRef, cfg: Config) -> ShowMeta:
         genres = [g.text.strip() for g in root.findall("genre") if g.text and g.text.strip()]
     except (OSError, ET.ParseError):
         pass
+    if series:
+        title = series.title or title
+        plot = series.overview or plot
+        studio = series.network or studio
+        genres = list(series.genres) or genres
     cover = next((os.path.join(ref.show_dir, n) for n in SHOW_COVERS if os.path.isfile(os.path.join(ref.show_dir, n))),
-                 None) or next(iter(season_posters(ref.show_dir)), None)
+                 None) or (series.poster if series else None) or next(iter(season_posters(ref.show_dir)), None)
     description = plot or cfg.description_for(ref.show) or f"Episodes of {title}."
     return ShowMeta(title=title, description=description, author=cfg.podcast_author or studio or title,
                     genres=tuple(dict.fromkeys(genres)), cover=cover)
@@ -745,7 +928,7 @@ def detect_chapters(video_path: str, raw: Optional[JsonDict], cfg: Config,
         if found or mode == "subtitles":
             return found, f"subtitles ({cue_source})" if found else f"subtitles: no segment cues ({cue_source})"
     if log is not None:
-        log.append("talkshow_podcast: looking for ad breaks (black frames + silence)\n")
+        log.append("show2podcast: looking for ad breaks (black frames + silence)\n")
     code, _, err = _run(detect_breaks_command(video_path), max(600.0, duration * 2))
     if code != 0:
         return [], "ad breaks: ffmpeg failed"
@@ -789,29 +972,49 @@ class Plan:
     source: str
     ref: EpisodeRef
     meta: Optional[EpisodeMeta]
-    show: ShowMeta
+    show: ShowMeta  # cover may be a path or an http(s) URL
     podcast_dir: str
     output: str
     title: str
     description: str
     aired: Optional[str]
-    cover: Optional[str]
+    cover: Optional[str]  # episode cover: a path or an http(s) URL
 
     @property
     def key(self) -> str:
         return self.ref.key
 
 
+def sonarr_meta(ref: EpisodeRef, series: Optional[SonarrSeries], cfg: Config) -> Optional[EpisodeMeta]:
+    """The episode as Sonarr knows it, as an EpisodeMeta (thumb = the still's URL)."""
+    if series is None or not cfg.use_sonarr:
+        return None
+    try:
+        found = match_sonarr_episode(ref, sonarr_episodes(cfg, series.id))
+    except SonarrError:
+        return None
+    if found is None or not (found.title or found.overview):
+        return None
+    return EpisodeMeta(nfo_path=f"sonarr:{series.id}:S{found.season:02d}E{found.episode:02d}", title=found.title,
+                       plot=found.overview, aired=found.aired, season=found.season, episode=found.episode,
+                       thumb=found.image)
+
+
 def make_plan(video_path: str, cfg: Config) -> Optional[Plan]:
     ref = parse_episode_path(video_path)
-    if not cfg.wants(ref.show):
+    chosen = selection(ref.show_dir, ref.show, cfg)
+    if not chosen.selected:
         return None
-    meta = match_episode_meta(video_path, ref, episode_nfos(os.path.dirname(os.path.abspath(video_path))))
-    show = read_show_meta(ref, cfg)
+    nfo = match_episode_meta(video_path, ref, episode_nfos(os.path.dirname(os.path.abspath(video_path))))
+    from_sonarr = sonarr_meta(ref, chosen.series, cfg)
+    meta = from_sonarr or nfo
+    if from_sonarr and nfo:  # Sonarr has no plot or still for this one: take the .nfo's
+        meta = replace(from_sonarr, plot=from_sonarr.plot or nfo.plot, thumb=from_sonarr.thumb or nfo.thumb)
+    show = read_show_meta(ref, cfg, chosen.series)
     aired = ref.aired or (meta.aired if meta else None)
     title = (meta.title if meta and meta.title else ref.title) or ref.title
     if meta and not name_title(title, aired) and name_title(ref.title, aired):
-        title = ref.title  # the .nfo only has the date, the file name also has the topic
+        title = ref.title  # the metadata only has the date, the file name also has the topic
     prefix = aired or ref.number or ""
     rest = name_title(title, aired)
     name = f"{prefix} - {rest}" if prefix and rest else (prefix or rest or title)
@@ -872,18 +1075,46 @@ def podcast_metadata(show: ShowMeta) -> JsonDict:
             "language": show.language, "type": "episodic"}
 
 
+def is_url(src: str) -> bool:
+    return src.startswith(("http://", "https://"))
+
+
+def fetch_image(src: str, dest: str, cfg: Config) -> bool:
+    """Copy a local image or download one (Sonarr URLs get the API key) to dest."""
+    try:
+        if not is_url(src):
+            shutil.copyfile(src, dest)
+            return True
+        headers = {"X-Api-Key": cfg.sonarr_api_key} if cfg.sonarr_url and src.startswith(cfg.sonarr_url) else {}
+        with urllib.request.urlopen(urllib.request.Request(src, headers=headers), timeout=30) as res, \
+                open(dest, "wb") as f:
+            shutil.copyfileobj(res, f)
+        return os.path.getsize(dest) > 0
+    except (OSError, urllib.error.URLError, ValueError) as e:
+        logger.warning("Could not fetch image %s: %s", src, e)
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        return False
+
+
+def image_ext(src: str) -> str:
+    ext = os.path.splitext(urllib.parse.urlparse(src).path if is_url(src) else src)[1].lower()
+    return ".png" if ext == ".png" else ".jpg"
+
+
 def ensure_podcast_folder(plan: Plan, cfg: Config) -> List[str]:
     """Create the show's podcast folder with cover.jpg and metadata.json if they are missing.
     Never overwrites: once there, ABS (or Nidde) owns them."""
     done: List[str] = []
     os.makedirs(plan.podcast_dir, exist_ok=True)
     if plan.show.cover:
-        ext = os.path.splitext(plan.show.cover)[1].lower() or ".jpg"
-        target = os.path.join(plan.podcast_dir, "cover" + (".jpg" if ext == ".jpeg" else ext))
+        target = os.path.join(plan.podcast_dir, "cover" + image_ext(plan.show.cover))
         if not any(os.path.exists(os.path.join(plan.podcast_dir, "cover" + e)) for e in (".jpg", ".png")):
-            shutil.copyfile(plan.show.cover, target + ".part")
-            os.replace(target + ".part", target)
-            done.append(f"cover from {os.path.basename(plan.show.cover)}")
+            if fetch_image(plan.show.cover, target + ".part", cfg):
+                os.replace(target + ".part", target)
+                done.append("cover from " + ("Sonarr" if is_url(plan.show.cover) else os.path.basename(plan.show.cover)))
     meta_path = os.path.join(plan.podcast_dir, PODCAST_METADATA)
     if cfg.write_podcast_metadata and not os.path.exists(meta_path):
         with open(meta_path + ".part", "w", encoding="utf-8") as f:
@@ -966,10 +1197,13 @@ def export(plan: Plan, cfg: Config, work_dir: str, log: List[str]) -> Optional[J
     raw = probe(plan.source)
     audio_index = pick_audio_stream(raw)
     if raw is None or audio_index is None:
-        log.append(f"talkshow_podcast: no audio found in '{plan.source}'\n")
+        log.append(f"show2podcast: no audio found in '{plan.source}'\n")
         return None
     chapters, chapter_source = detect_chapters(plan.source, raw, cfg, log)
     os.makedirs(work_dir, exist_ok=True)
+    if plan.cover and is_url(plan.cover):
+        local = os.path.join(work_dir, "episode_cover" + image_ext(plan.cover))
+        plan = replace(plan, cover=local if fetch_image(plan.cover, local, cfg) else None)
     chapters_file: Optional[str] = None
     if chapters:
         chapters_file = os.path.join(work_dir, "podcast_chapters.txt")
@@ -979,18 +1213,18 @@ def export(plan: Plan, cfg: Config, work_dir: str, log: List[str]) -> Optional[J
     cmd = export_command(plan, cfg, audio_index, tmp_out, chapters_file)
     code, _, err = _run(cmd, max(900.0, duration_of(raw)))
     if code != 0 or not os.path.exists(tmp_out):
-        log.append(f"talkshow_podcast: ffmpeg failed: {err[-1500:]}\n")
+        log.append(f"show2podcast: ffmpeg failed: {err[-1500:]}\n")
         return None
     folder_notes = ensure_podcast_folder(plan, cfg)
     part = os.path.join(plan.podcast_dir, "." + os.path.basename(plan.output) + ".part")
     shutil.copyfile(tmp_out, part)
     os.replace(part, plan.output)
     os.remove(tmp_out)
-    log.append(f"talkshow_podcast: wrote '{plan.output}' with {len(chapters)} chapters ({chapter_source})"
+    log.append(f"show2podcast: wrote '{plan.output}' with {len(chapters)} chapters ({chapter_source})"
                + (f"; podcast folder: {', '.join(folder_notes)}" if folder_notes else "") + "\n")
     return {"source": plan.source, "output": plan.output, "title": plan.title, "aired": plan.aired,
             "nfo": plan.meta.nfo_path if plan.meta else None, "chapters": len(chapters),
-            "chapter_source": chapter_source, "plugin": f"talkshow_podcast {plugin_version()}",
+            "chapter_source": chapter_source, "plugin": f"show2podcast {plugin_version()}",
             "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
@@ -1008,7 +1242,7 @@ def on_library_management_file_test(data: RunnerData, **kwargs: Any) -> RunnerDa
         data["add_file_to_pending_tasks"] = True
         logger.info("Queued '%s': %s", path, decision.reason)
     elif decision.plan is not None:
-        data.setdefault("issues", []).append({"id": "talkshow_podcast", "message": f"{decision.reason}: '{path}'"})
+        data.setdefault("issues", []).append({"id": "show2podcast", "message": f"{decision.reason}: '{path}'"})
     return data
 
 
@@ -1022,10 +1256,10 @@ def on_worker_process(data: RunnerData, **kwargs: Any) -> RunnerData:
     exported = load_exported()
     plan = make_plan(source, cfg)  # queued already: no waiting for metadata here
     if plan is None or already_exported(plan, exported):
-        log.append("talkshow_podcast: skipping, " + ("not one of the podcast shows" if plan is None
+        log.append("show2podcast: skipping, " + ("not one of the podcast shows" if plan is None
                                                       else f"already a podcast episode ({plan.output})") + "\n")
         return data
-    work_dir = os.path.join(os.path.dirname(os.path.abspath(data.get("file_out") or data["file_in"])), "talkshow_podcast")
+    work_dir = os.path.join(os.path.dirname(os.path.abspath(data.get("file_out") or data["file_in"])), "show2podcast")
     record = export(plan, cfg, work_dir, log)
     if record is not None:
         remember_exported(plan.key, record)
@@ -1084,9 +1318,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("paths", nargs="+", help="show/season folders or video files")
     parser.add_argument("--chapters", action="store_true", help="also detect chapters (slow: decodes the video)")
     parser.add_argument("--root", default=str(DEFAULTS["podcast_root"]), help="podcast library folder")
+    parser.add_argument("--sonarr-url", default=str(DEFAULTS["sonarr_url"]))
+    parser.add_argument("--sonarr-key", default=os.environ.get("SONARR_API_KEY", ""),
+                        help="Sonarr API key (or the SONARR_API_KEY environment variable)")
+    parser.add_argument("--sonarr-tag", default=str(DEFAULTS["sonarr_tag"]))
+    parser.add_argument("--show", action="append", default=[], help="podcast this show too (repeatable)")
     args = parser.parse_args(argv)
     raw_cfg = dict(DEFAULTS)
-    raw_cfg["podcast_root"] = args.root
+    raw_cfg.update(podcast_root=args.root, sonarr_url=args.sonarr_url, sonarr_api_key=args.sonarr_key,
+                   sonarr_tag=args.sonarr_tag, shows="\n".join(args.show))
     cfg = Config.from_mapping(raw_cfg)
     exported = load_exported()
     for video in iter_videos(args.paths):
@@ -1095,8 +1335,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             continue
         p = d.plan
         print(f"{os.path.basename(video)}\n  {'QUEUE' if d.queue else 'skip '}  {d.reason}")
-        print(f"  title: {p.title} | aired: {p.aired} | nfo: {os.path.basename(p.meta.nfo_path) if p.meta else '-'}"
-              f" | cover: {os.path.basename(p.cover) if p.cover else '-'}")
+        print(f"  title: {p.title} | aired: {p.aired} | metadata: {os.path.basename(p.meta.nfo_path) if p.meta else '-'}"
+              f" | cover: {(p.cover if p.cover and is_url(p.cover) else os.path.basename(p.cover or '')) or '-'}"
+              f" | podcast cover: {(p.show.cover if p.show.cover and is_url(p.show.cover) else os.path.basename(p.show.cover or '')) or '-'}")
         if args.chapters:
             chapters, where = detect_chapters(video, probe(video), cfg)
             print(f"  chapters ({where}): " + ", ".join(f"{c.title} {c.start:.0f}-{c.end:.0f}s" for c in chapters))
