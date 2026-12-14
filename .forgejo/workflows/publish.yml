@@ -1,0 +1,68 @@
+# Builds the Unmanic plugin repository from source/ and publishes it to the `repo`
+# branch as a new commit on top of what is there (never a force-push).
+# Add this URL in Unmanic -> Plugins -> Add new -> Add repository:
+#   https://git.nidde.nu/Python/unmanic-podcast/raw/branch/repo/repo.json
+name: Publish Unmanic repository
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - config.json
+      - source/**
+      - scripts/build_repo.py
+      - .forgejo/workflows/publish.yml
+  workflow_dispatch:
+
+# One publish at a time, so two pushes to main can't race on the repo branch.
+concurrency:
+  group: publish-repo
+  cancel-in-progress: false
+
+env:
+  # Public address for the URLs written into repo.json. The runner itself reaches
+  # Forgejo on an internal address (github.server_url, e.g. http://forgejo:3000),
+  # which Unmanic cannot.
+  PUBLIC_URL: https://git.nidde.nu
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate plugins
+        run: python3 scripts/build_repo.py --check
+
+      - name: Check out the repo branch
+        run: |
+          if git fetch origin repo; then
+            git worktree add -B repo _repo FETCH_HEAD
+          else
+            # First publish: start the branch with no history.
+            git worktree add --detach _repo
+            git -C _repo switch --orphan repo
+          fi
+
+      - name: Build repository
+        run: python3 scripts/build_repo.py --out _repo --base-url "${PUBLIC_URL}/${{ github.repository }}/raw/branch/repo/"
+
+      - name: Commit and push to the repo branch
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          cd _repo
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing changed in the published repository."
+            exit 0
+          fi
+          git -c user.name="forgejo-actions" -c user.email="actions@git.nidde.nu" \
+            commit -q -m "Publish repository for ${SHA}"
+          scheme="${SERVER%%://*}"   # http or https, whatever the runner uses
+          host="${SERVER#*://}"
+          # A plain push: it is rejected, never overwrites, if the branch moved meanwhile.
+          git push "${scheme}://x-access-token:${TOKEN}@${host}/${REPO}.git" HEAD:refs/heads/repo
