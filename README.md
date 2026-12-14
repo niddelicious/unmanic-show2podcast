@@ -35,8 +35,8 @@ thumbnail is embedded as cover art (ABS shows one cover per podcast; other playe
 - **Episodes:** the Kodi-style `.nfo` files Jellyfin/Sonarr write next to each video. The `.nfo` beside a file is used
   only if its air date (or SxxEyy) matches the file name; otherwise the folder is searched for the `.nfo` that does.
   (Jellyfin wrote every Daily Show `.nfo` with the previous day's episode in it.) The thumbnail is the one beside
-  the matching `.nfo`. A new file with no matching `.nfo` waits `metadata_wait_hours` (36) for one, then is
-  exported with what the file name says.
+  the matching `.nfo`. An episode with no matching `.nfo` waits until `metadata_wait_hours` (36) after its air date, then is
+  exported with what the file name says. When the `.nfo` title is only the date, the topic from the file name is kept.
 - **Podcast:** `tvshow.nfo` (description, genres, studio) and `folder.jpg`. Shows without them use the newest
   `seasonNN-poster.jpg` and the description in the plugin settings (*Last Week Tonight* has one built in).
 

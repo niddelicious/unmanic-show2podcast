@@ -225,7 +225,7 @@ try:
                                       "input_type": "textarea"},
                 "podcast_author": {"label": "Podcast author (empty = the show's studio, else the show name)"},
                 "aired_since": {"label": "Only episodes aired on or after (YYYY-MM-DD, empty = all)"},
-                "metadata_wait_hours": {"label": "Wait this many hours for an episode's .nfo before exporting it without one"},
+                "metadata_wait_hours": {"label": "Wait this many hours after the air date for an episode's .nfo before exporting it without one"},
             }
 
     HAVE_UNMANIC = True
@@ -808,8 +808,10 @@ def make_plan(video_path: str, cfg: Config) -> Optional[Plan]:
         return None
     meta = match_episode_meta(video_path, ref, episode_nfos(os.path.dirname(os.path.abspath(video_path))))
     show = read_show_meta(ref, cfg)
-    title = (meta.title if meta and meta.title else ref.title) or ref.title
     aired = ref.aired or (meta.aired if meta else None)
+    title = (meta.title if meta and meta.title else ref.title) or ref.title
+    if meta and not name_title(title, aired) and name_title(ref.title, aired):
+        title = ref.title  # the .nfo only has the date, the file name also has the topic
     prefix = aired or ref.number or ""
     rest = name_title(title, aired)
     name = f"{prefix} - {rest}" if prefix and rest else (prefix or rest or title)
@@ -921,6 +923,19 @@ def already_exported(plan: Plan, exported: Mapping[str, JsonDict]) -> bool:
     return plan.key in exported or os.path.exists(plan.output)
 
 
+def hours_since_aired(aired: Optional[str], video_path: str, now: float) -> float:
+    """Hours since the episode aired (midnight UTC of its air date), else since the file was
+    written. Not the file time when the date is known: a re-encode rewrites the file."""
+    if aired:
+        start = datetime.strptime(aired, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+    else:
+        try:
+            start = os.path.getmtime(video_path)
+        except OSError:
+            return 0.0
+    return max(0.0, (now - start) / 3600)
+
+
 @dataclass(frozen=True)
 class Decision:
     queue: bool
@@ -939,10 +954,7 @@ def decide(video_path: str, cfg: Config, exported: Mapping[str, JsonDict], now: 
     if cfg.aired_since and plan.aired and plan.aired < cfg.aired_since:
         return Decision(False, f"aired {plan.aired}, before {cfg.aired_since}", plan)
     if plan.meta is None and cfg.metadata_wait_hours > 0:
-        try:
-            age_hours = ((now or time.time()) - os.path.getmtime(video_path)) / 3600
-        except OSError:
-            age_hours = 0.0
+        age_hours = hours_since_aired(plan.aired, video_path, now or time.time())
         if age_hours < cfg.metadata_wait_hours:
             return Decision(False, f"no matching .nfo yet, waiting ({age_hours:.0f} of {cfg.metadata_wait_hours:.0f} h)",
                             plan)

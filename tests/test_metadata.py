@@ -205,6 +205,29 @@ class NamingTest(unittest.TestCase):
             self.assertEqual(plan.title, "October 11, 2026: Generic Drugs")
             self.assertEqual(plan.description, "Drugs.")
 
+    def test_topic_from_the_file_name_when_the_nfo_has_only_the_date(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stem = os.path.join(tmp, LWT, "Season 13", "Last Week Tonight with John Oliver - S13E27 - "
+                                                       "October 25, 2026 - Republican Extremism [WEBDL-1080p]")
+            video = write(stem + ".mkv", "v")
+            write(stem + ".nfo", episode_nfo("October 25, 2026", "2026-10-25", 13, 27, "Extremism."))
+            plan = make_plan(video, config(podcast_root="/p"))
+            assert plan is not None
+            self.assertEqual(plan.title, "October 25, 2026 - Republican Extremism")
+            self.assertEqual(os.path.basename(plan.output), "2026-10-25 - Republican Extremism.m4a")
+            self.assertEqual(plan.description, "Extremism.")
+
+    def test_date_only_everywhere_stays_date_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stem = os.path.join(tmp, LWT, "Season 13", "Last Week Tonight with John Oliver - S13E30 - "
+                                                       "November 15, 2026 [WEBDL-1080p]")
+            video = write(stem + ".mkv", "v")
+            write(stem + ".nfo", episode_nfo("November 15, 2026", "2026-11-15", 13, 30))
+            plan = make_plan(video, config(podcast_root="/p"))
+            assert plan is not None
+            self.assertEqual(plan.title, "November 15, 2026")
+            self.assertEqual(os.path.basename(plan.output), "2026-11-15.m4a")
+
     def test_no_plan_for_other_shows(self) -> None:
         cfg: Config = config()
         self.assertIsNone(make_plan("/library/tv/Taskmaster (2015)/Season 1/Taskmaster - S01E01.mkv", cfg))

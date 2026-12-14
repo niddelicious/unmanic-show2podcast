@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from helpers import TVSHOW_NFO, config, episode_nfo, write
@@ -71,11 +72,22 @@ class DecideTest(LibraryCase):
         self.assertFalse(decide(self.video, config(podcast_root=self.root, aired_since="2026-12-10"), {}).queue)
         self.assertTrue(decide(self.video, config(podcast_root=self.root, aired_since="2026-12-09"), {}).queue)
 
-    def test_waits_for_metadata_on_fresh_files_only(self) -> None:
+    def test_waits_for_metadata_counted_from_the_air_date(self) -> None:
         fresh = write(os.path.join(self.season, "The Daily Show - 2026-12-11 - Nobody.mkv"), "v")
+        aired = datetime(2026, 12, 11, tzinfo=timezone.utc).timestamp()
+        self.assertFalse(decide(fresh, self.cfg, {}, now=aired + 3600).queue)
+        self.assertTrue(decide(fresh, self.cfg, {}, now=aired + 48 * 3600).queue)
+        self.assertTrue(decide(fresh, config(podcast_root=self.root, metadata_wait_hours=0), {}, now=aired).queue)
+
+    def test_a_rewritten_old_file_does_not_wait_again(self) -> None:
+        old = write(os.path.join(self.season, "The Daily Show - 2026-11-12 - Nobody 720p h265.mkv"), "v")
+        self.assertTrue(decide(old, self.cfg, {}, now=datetime(2026, 12, 14, tzinfo=timezone.utc).timestamp()).queue)
+
+    def test_without_a_date_the_file_time_counts(self) -> None:
+        folder = os.path.join(self.tmp.name, "tv", "Last Week Tonight with John Oliver", "Season 13")
+        fresh = write(os.path.join(folder, "Last Week Tonight with John Oliver - S13E31.mkv"), "v")
         self.assertFalse(decide(fresh, self.cfg, {}).queue)
         self.assertTrue(decide(fresh, self.cfg, {}, now=time.time() + 48 * 3600).queue)
-        self.assertTrue(decide(fresh, config(podcast_root=self.root, metadata_wait_hours=0), {}).queue)
 
 
 class FileTestRunnerTest(LibraryCase):
