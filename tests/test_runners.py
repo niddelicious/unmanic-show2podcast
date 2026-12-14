@@ -153,6 +153,9 @@ class CommandTest(LibraryCase):
         joined = " ".join(cmd)
         self.assertIn("-map 0:a:0", joined)
         self.assertIn("-map_chapters 1", joined)  # no cover: the chapters file is input 1
+        self.assertIn("-map_metadata 1", joined)  # chapter titles come along; never "-1" with chapters
+        self.assertNotIn("-map_metadata -1", joined)
+        self.assertNotIn("-map_metadata 0", joined)  # the video's own tags are never copied
         self.assertIn("title=Terence Tao", cmd)
         self.assertIn("comment=Mathematician Terence Tao.", cmd)
         self.assertIn("date=2026-12-09", cmd)
@@ -170,6 +173,7 @@ class CommandTest(LibraryCase):
         self.assertIn("-map 1:v:0", joined)
         self.assertIn("attached_pic", joined)
         self.assertIn("-map_chapters -1", joined)
+        self.assertIn("-map_metadata -1", joined)
         self.assertIn("-map 0:a:1", joined)
 
     def test_mp3(self) -> None:
@@ -257,9 +261,12 @@ class EndToEndTest(LibraryCase):
         self.assertEqual(tags["comment"], "Mathematician Terence Tao.")
         self.assertTrue(tags["date"].startswith("2026-12-09"))
         self.assertEqual(len(info["chapters"]), 2, "".join(log))
+        self.assertEqual([c.get("tags", {}).get("title") for c in info["chapters"]], ["Part 1", "Closing"])
         self.assertAlmostEqual(float(info["chapters"][1]["start_time"]), 27.0, delta=0.6)
-        kinds = sorted(s["codec_type"] for s in info["streams"])
-        self.assertEqual(kinds, ["audio", "video"])  # the video stream is the embedded cover
+        kinds = [s["codec_type"] for s in info["streams"]]
+        self.assertEqual(kinds.count("audio"), 1)
+        self.assertEqual(kinds.count("video"), 1)  # the embedded cover, nothing of the episode's video
+        self.assertLessEqual(set(kinds), {"audio", "video", "data"})  # newer ffmpeg adds a chapter text track
         self.assertEqual(sum(1 for s in info["streams"] if s.get("disposition", {}).get("attached_pic")), 1)
 
         after = os.stat(self.video)

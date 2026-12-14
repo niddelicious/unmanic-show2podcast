@@ -296,6 +296,15 @@ class SonarrPlanTest(SonarrCase):
         self.assertEqual(sorted(os.listdir(plan.podcast_dir)), ["metadata.json"])
 
 
+class CleanTextTest(unittest.TestCase):
+    def test_windows_line_ends(self) -> None:
+        self.assertEqual(plugin.clean_text("LWT is a show. \r\nIt  draws\r\n\r\n\r\n\r\nits comedy. "),
+                         "LWT is a show.\nIt draws\n\nits comedy.")
+
+    def test_empty(self) -> None:
+        self.assertEqual(plugin.clean_text(None), "")
+
+
 class CompactDateTest(unittest.TestCase):
     def test_youtube_style_dates(self) -> None:
         ref = parse_episode_path("/yt/Some Channel/20261201 - A video title [abc123].mkv")

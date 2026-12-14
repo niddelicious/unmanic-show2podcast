@@ -408,6 +408,12 @@ def _sonarr_get(cfg: Config, path: str, query: Optional[Mapping[str, str]] = Non
     return data
 
 
+def clean_text(value: Any) -> str:
+    """Windows line ends and stray blanks out; paragraphs kept."""
+    lines = [" ".join(line.split()) for line in str(value or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
 def _poster_url(cfg: Config, images: Any) -> Optional[str]:
     for image in images if isinstance(images, list) else []:
         if isinstance(image, dict) and image.get("coverType") == "poster":
@@ -433,7 +439,7 @@ def sonarr_series(cfg: Config) -> List[SonarrSeries]:
         out.append(SonarrSeries(
             id=int(raw["id"]), title=str(raw.get("title") or ""), folder=path.rsplit("/", 1)[-1],
             tags=frozenset(labels.get(int(t), "") for t in raw.get("tags") or [] if str(t).isdigit()),
-            overview=str(raw.get("overview") or "").strip(), network=str(raw.get("network") or "").strip(),
+            overview=clean_text(raw.get("overview")), network=str(raw.get("network") or "").strip(),
             genres=tuple(str(g) for g in raw.get("genres") or [] if g), poster=_poster_url(cfg, raw.get("images"))))
     return out
 
@@ -458,7 +464,7 @@ def sonarr_episodes(cfg: Config, series_id: int) -> List[SonarrEpisode]:
                       and str(i.get("remoteUrl") or "").startswith("http")), None)
         out.append(SonarrEpisode(season=int(_num(raw.get("seasonNumber"))), episode=int(_num(raw.get("episodeNumber"))),
                                  title=str(raw.get("title") or "").strip(), aired=parse_iso_date(raw.get("airDate")),
-                                 overview=str(raw.get("overview") or "").strip(), image=image))
+                                 overview=clean_text(raw.get("overview")), image=image))
     return out
 
 
@@ -1040,7 +1046,12 @@ def export_command(plan: Plan, cfg: Config, audio_index: int, out_path: str,
     if cover_input is not None:
         cmd += ["-map", f"{cover_input}:v:0", "-c:v", "copy" if plan.cover and plan.cover.lower().endswith(".jpg") else "mjpeg",
                 "-disposition:v:0", "attached_pic"]
-    cmd += ["-map_metadata", "-1", "-map_chapters", str(meta_input) if meta_input is not None else "-1"]
+    # Global tags come from -metadata below, never from the video. With a chapters file, map
+    # metadata FROM it: "-map_metadata -1" would also drop the chapter titles (ffmpeg).
+    if meta_input is not None:
+        cmd += ["-map_metadata", str(meta_input), "-map_chapters", str(meta_input)]
+    else:
+        cmd += ["-map_metadata", "-1", "-map_chapters", "-1"]
     codec = "libmp3lame" if cfg.audio_format == "mp3" else "aac"
     cmd += ["-c:a", codec, "-b:a", f"{cfg.audio_bitrate_kbps}k", "-ac", "2"]
     tags: List[Tuple[str, str]] = [
