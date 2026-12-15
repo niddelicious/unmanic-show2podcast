@@ -2,14 +2,15 @@
 
 An Unmanic plugin repository (several plugins), laid out like Unmanic's `unmanic-plugins` template.
 Plugins run inside the stock `josh5/unmanic` container (stacks/converters); this repo builds no image.
-Unmanic reads `https://git.nidde.nu/Python/unmanic-show2podcast/raw/branch/repo/repo.json`.
+Unmanic reads `https://raw.githubusercontent.com/niddelicious/unmanic-show2podcast/repo/repo.json`: a Forgejo push mirror copies this repo
+to GitHub, because api.unmanic.app only accepts GitHub-hosted repositories (it answers 403 for git.nidde.nu).
 
 - `config.json`: repository id/name/icon.
 - `source/<plugin_id>/`: one plugin each (`plugin.py`, `info.json`, `.gitignore`, optional `description.md`,
   `changelog.md`, `icon.png`). `info.json` `id` must equal the directory name.
 - `scripts/build_repo.py`: stdlib-only validator and builder. `--check` validates; `--out DIR` builds `repo.json`,
   `repo.json.md5` and `<id>/<id>-<version>.zip` into DIR (a checkout of `repo`, or empty).
-- Checks: `python3 scripts/build_repo.py --check`, `python3 -m unittest discover -s tests`, `(cd source/<id> && mypy --strict .)`, `mypy --strict scripts`, `MYPYPATH=source/show2podcast:source mypy --strict tests`.
+- Checks: `python3 scripts/build_repo.py --check`, `python3 -m unittest discover -s tests`, `(cd source/<id> && mypy --strict .)`, `mypy --strict scripts`, `MYPYPATH=source/show2podcast:source:scripts mypy --strict tests`.
 
 ## Adding a new plugin
 

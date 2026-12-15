@@ -11,6 +11,16 @@ chosen TV shows (or YouTube channels) into podcast episodes for [Audiobookshelf]
 The layout is the same as [unmanic-bitrate-shrink](https://git.nidde.nu/Python/unmanic-bitrate-shrink): plugins in
 `source/<plugin_id>/`, built by CI into the `repo` branch.
 
+In Unmanic, go to **Plugins → Add new → Add repository** and add:
+
+```
+https://raw.githubusercontent.com/niddelicious/unmanic-show2podcast/repo/repo.json
+```
+
+Unmanic fetches repositories through `api.unmanic.app`, which only accepts GitHub-hosted ones, so Forgejo push-mirrors
+this repository to [GitHub](https://github.com/niddelicious/unmanic-show2podcast) and every URL in the published
+`repo.json` points there, not at git.nidde.nu.
+
 ## Show2Podcast
 
 The video is **only read, never changed**. Library files are often hardlinked to seeding torrents, so the plugin
