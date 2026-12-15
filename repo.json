@@ -3,8 +3,8 @@
         "id": "repository.niddelicious.show2podcast",
         "name": "niddelicious Show2Podcast",
         "icon": "",
-        "repo_data_directory": "https://git.nidde.nu/Python/unmanic-show2podcast/raw/branch/repo/",
-        "repo_data_url": "https://git.nidde.nu/Python/unmanic-show2podcast/raw/branch/repo/repo.json"
+        "repo_data_directory": "https://raw.githubusercontent.com/niddelicious/unmanic-show2podcast/repo/",
+        "repo_data_url": "https://raw.githubusercontent.com/niddelicious/unmanic-show2podcast/repo/repo.json"
     },
     "plugins": [
         {
