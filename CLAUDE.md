@@ -43,3 +43,48 @@ Only `main` (no `production`): this repo publishes a plugin repository, it doesn
 - Never overwrite `cover.*` or `metadata.json` in a podcast folder: ABS or Nidde own them once they exist.
 - Write episodes atomically (hidden `.part` then rename) with chapters already in them: ABS reads chapters only
   when it first adds an episode.
+
+## Handover (2026-12-21)
+
+The Unmanic project was merged into PAM; this section is what the earlier workers knew.
+
+### Where it runs
+
+- Unmanic runs on **Obsidian** (Windows host, Docker, stock `josh5/unmanic` image). Shell there is PowerShell.
+  Plugins live in the container at `/config/.unmanic/plugins/<id>/`, their data in `/config/.unmanic/userdata/<id>/`.
+- Both plugin repos are installed in Unmanic **from the GitHub mirrors** (Plugins → Add repository), not by zip or by
+  copying files. Repository URLs:
+  - `https://raw.githubusercontent.com/niddelicious/unmanic-bitrate-shrink/repo/repo.json`
+  - `https://raw.githubusercontent.com/niddelicious/unmanic-show2podcast/repo/repo.json`
+- Release path: PR merged into `main` → `publish.yml` commits to `repo` → Forgejo push mirror (sync on commit, plus
+  every 8 h) copies to github.com/niddelicious/<repo> → Unmanic offers the update. Every URL in `repo.json` must point
+  at raw.githubusercontent.com: api.unmanic.app answers 403 for git.nidde.nu, and an "Update" then fails with a 500.
+- The push mirror, repo settings and secrets belong to Nidde: if the mirror shows an error, ask, don't recreate it.
+
+### Standing decisions (Nidde)
+
+- **Never modify library source files.** They are hardlinked to seeding torrents. Write new files next to them or
+  elsewhere; never re-encode, move or edit in place.
+- **Every plugin install or update on Obsidian needs Nidde's OK**, each time. Merging and publishing is fine; clicking
+  Update in Unmanic is not, without that OK.
+- Licence AGPL-3.0-or-later. Standard library only, typed (`mypy --strict`), unit tests both positive and negative.
+- Commit as `Claude <claude@noreply.git.nidde.nu>`; no Claude trailers in commits or PR bodies.
+
+### Secrets and settings (names only)
+
+- CI: `secrets.GITHUB_TOKEN` (the job token) in `publish.yml` to push the `repo` branch. Nothing else.
+- Plugin settings, entered in the Unmanic UI, never in the repo: Show2Podcast's Sonarr URL and API key
+  (`SONARR_API_KEY` env var for the dry run).
+- The Python org has no `SINDRI_TOKEN` or `ANTHROPIC_API_KEY` yet (Sindri rollout, see the issues).
+
+### Issues and labels
+
+- Labels follow Nidde's scheme (claude/, pam/, nidde/, stage/, waiting/, action/); assignee is whoever acts next.
+- No "Next release" issue exists yet and there is no `production` branch, so work issues may close on merge.
+- Open (2026-12-21): #7 Sindri rollout (waits on TypeScript/Sindri PR #3).
+
+### Show2Podcast on Obsidian
+
+- Shows tagged `podcast` in Sonarr (or with a `.podcast` marker, or in the show list) become Audiobookshelf podcasts.
+- Output folder inside Unmanic `/mnt/print/Podcasts` = `E:\Podcasts` on Obsidian = ABS `/podcasts`.
+- In the library flow it runs **before** Bitrate Shrink in the file test (it only ever answers yes or nothing).
